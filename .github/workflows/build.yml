@@ -1,3 +1,4 @@
+
 name: Build VST3 Plugin (Dark Theme)
 
 on:
@@ -7,71 +8,197 @@ on:
 jobs:
   build-windows:
     runs-on: windows-2025
+
     env:
       GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
 
+    steps:
+      # ==========================================
+      # 1. CHECKOUT REPOSITORY
+      # ==========================================
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # ==========================================
+      # 2. INSTALL FAUST AND JUCE
+      # ==========================================
       - name: Install Faust & JUCE
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+
+          Write-Host "Downloading Faust..."
+
           gh release download --repo grame-cncm/faust --pattern "Faust-*-win64.exe" -O faust-installer.exe
-          Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S /D=C:\Faust" -Wait
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to download Faust."
+          }
+
+          Start-Process -FilePath ".\faust-installer.exe" -ArgumentList "/S /D=C:\Faust" -Wait
+
+          if (-not (Test-Path "C:\Faust\bin\faust.exe")) {
+              throw "Faust installation failed."
+          }
+
+          Write-Host "Downloading JUCE..."
 
           gh release download --repo juce-framework/JUCE --pattern "juce-*-windows.zip" -O juce.zip
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to download JUCE."
+          }
+
           Expand-Archive -Path juce.zip -DestinationPath C:\ -Force
 
+          if (-not (Test-Path "C:\JUCE\Projucer.exe")) {
+              throw "JUCE Projucer.exe was not found."
+          }
+
+          Write-Host "Faust and JUCE installed successfully."
+
+      # ==========================================
+      # 3. GENERATE AND PATCH JUCE PROJECT
+      # ==========================================
       - name: Generate & Patch JUCE Project
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+
           $faustExe = "C:\Faust\bin\faust.exe"
           $templateDir = "C:\Faust\share\faust\juce"
           $projucerExe = "C:\JUCE\Projucer.exe"
           $juceModules = "C:\JUCE\modules"
 
+          # Verify installations
+          foreach ($path in @($faustExe, $templateDir, $projucerExe, $juceModules)) {
+              if (-not (Test-Path $path)) {
+                  throw "Required installation path not found: $path"
+              }
+          }
+
+          # Create project directory
           New-Item -ItemType Directory -Path "AutoVocoder" -Force | Out-Null
+
+          # Copy Faust JUCE template
           Copy-Item -Path "$templateDir\*" -Destination "AutoVocoder" -Recurse -Force
+
+          # Generate Faust processor
+          Write-Host "Generating Faust processor..."
 
           & $faustExe -a "$templateDir\juce-plugin.cpp" -i -cn mydsp AutoVocoder.dsp -o "AutoVocoder\FaustPluginProcessor.cpp"
 
+          if ($LASTEXITCODE -ne 0) {
+              throw "Faust code generation failed."
+          }
+
           $cppFile = "AutoVocoder\FaustPluginProcessor.cpp"
-          $code = Get-Content $cppFile -Raw
+
+          if (-not (Test-Path $cppFile)) {
+              throw "FaustPluginProcessor.cpp was not generated."
+          }
+
+          # ======================================
+          # APPLY DARK THEME
+          # ======================================
+
+          Write-Host "Applying dark theme..."
+
+          $code = Get-Content -LiteralPath $cppFile -Raw
 
           $darkThemeCode = @"
+
+          // ==========================================
+          // CUSTOM DARK THEME
+          // ==========================================
+
           struct DarkFaustLookAndFeel : public juce::LookAndFeel_V4
           {
               DarkFaustLookAndFeel()
               {
                   setColour(juce::ResizableWindow::backgroundColourId, juce::Colour(0xff1e1e24));
+
                   setColour(juce::Label::textColourId, juce::Colour(0xffe6e6eb));
+
                   setColour(juce::GroupComponent::outlineColourId, juce::Colour(0xff3a3a46));
                   setColour(juce::GroupComponent::textColourId, juce::Colour(0xffa0a0b0));
+
                   setColour(juce::Slider::backgroundColourId, juce::Colour(0xff2c2c35));
                   setColour(juce::Slider::trackColourId, juce::Colour(0xff3b82f6));
                   setColour(juce::Slider::thumbColourId, juce::Colour(0xff60a5fa));
+
                   setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffe6e6eb));
                   setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff16161b));
                   setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0xff3a3a46));
+
                   setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff2c2c35));
                   setColour(juce::ComboBox::textColourId, juce::Colour(0xffe6e6eb));
                   setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff3a3a46));
                   setColour(juce::ComboBox::arrowColourId, juce::Colour(0xffa0a0b0));
+
                   setColour(juce::PopupMenu::backgroundColourId, juce::Colour(0xff25252d));
                   setColour(juce::PopupMenu::textColourId, juce::Colour(0xffe6e6eb));
                   setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour(0xff3b82f6));
               }
           };
+
           static DarkFaustLookAndFeel globalDarkLookAndFeel;
+
           "@
 
-          $code = $code -replace '(#include\s+"FaustPluginProcessor\.h")', "`$1`r`n$darkThemeCode"
-          $code = $code -replace '(FaustPlugInAudioProcessorEditor::FaustPlugInAudioProcessorEditor\s*\([^)]*\)\s*[^{]*\{)', "`$1`r`n    juce::LookAndFeel::setDefaultLookAndFeel(&globalDarkLookAndFeel);"
-          $code = $code -replace '(fUI\.run\(\);)', "setLookAndFeel(&globalDarkLookAndFeel);`r`n    `$1"
-          Set-Content -Path $cppFile -Value $code
+          # Insert theme after processor header
+          if ($code -match '#include\s+"FaustPluginProcessor\.h"') {
 
-          $jucerFile = (Get-ChildItem -Path "AutoVocoder" -Filter "*jucer*" -Recurse | Select-Object -First 1).FullName
-          if (-not $jucerFile) {
-              $jucerFile = (Resolve-Path "AutoVocoder").Path + "\AutoVocoder.jucer"
+              $code = $code -replace '(#include\s+"FaustPluginProcessor\.h")', "`$1`r`n$darkThemeCode"
+
+          } else {
+
+              throw "Could not find FaustPluginProcessor.h include."
+
+          }
+
+          # Apply dark theme to plugin editor
+          if ($code -match 'fUI\.run\(\);') {
+
+              $code = $code -replace '(fUI\.run\(\);)', "setLookAndFeel(&globalDarkLookAndFeel);`r`n    juce::LookAndFeel::setDefaultLookAndFeel(&globalDarkLookAndFeel);`r`n    `$1"
+
+          } else {
+
+              Write-Warning "fUI.run() was not found. Check the generated editor code."
+
+          }
+
+          # Save patched processor
+          Set-Content -LiteralPath $cppFile -Value $code -Encoding UTF8
+
+          Write-Host "Dark theme applied."
+
+          # ======================================
+          # LOCATE OR CREATE JUCE PROJECT
+          # ======================================
+
+          Write-Host "Looking for JUCE project..."
+
+          $jucerItem = Get-ChildItem -Path "AutoVocoder" -Filter "*.jucer" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+
+          if ($null -ne $jucerItem) {
+
+              $jucerFile = $jucerItem.FullName
+
+              Write-Host "Existing JUCE project found: $jucerFile"
+
+              $jucerXml = Get-Content -LiteralPath $jucerFile -Raw
+
+              $jucerXml = $jucerXml -replace '(<JUCERPROJECT\b[^>]*\bname=")[^"]*(")', '${1}AutoVocoder$2'
+
+              Set-Content -LiteralPath $jucerFile -Value $jucerXml -Encoding UTF8
+
+          } else {
+
+              Write-Host "No JUCE project found. Creating a new project..."
+
+              $jucerFile = Join-Path (Resolve-Path "AutoVocoder").Path "AutoVocoder.jucer"
+
               $defaultJucer = @"
           <?xml version="1.0" encoding="UTF-8"?>
           <JUCERPROJECT id="FaustVst" name="AutoVocoder" projectType="audioplug" useAppConfig="0" addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" pluginFormats="buildVST3,buildStandalone" pluginManufacturer="Taksik" pluginName="VP10 Auto Vocoder" pluginCode="Vp10" pluginManufacturerCode="TksK" pluginChannelConfigs="{2,2}">
@@ -118,40 +245,115 @@ jobs:
             </EXPORTFORMATS>
           </JUCERPROJECT>
           "@
-              Set-Content -Path $jucerFile -Value $defaultJucer
-          } else {
-              $jucerXml = Get-Content $jucerFile -Raw
-              $jucerXml = $jucerXml -replace 'name="[^"]*"', 'name="AutoVocoder"'
-              $jucerXml = $jucerXml -replace 'path="[^"]*modules"', "path=`"$juceModules`""
-              Set-Content -Path $jucerFile -Value $jucerXml
-              if (-not $jucerFile.EndsWith(".jucer")) {
-                  $newJucer = (Resolve-Path "AutoVocoder").Path + "\AutoVocoder.jucer"
-                  Move-Item -Path $jucerFile -Destination $newJucer -Force
-                  $jucerFile = $newJucer
-              }
+
+              Set-Content -LiteralPath $jucerFile -Value $defaultJucer -Encoding UTF8
+
           }
 
+          # ======================================
+          # VERIFY PROJECT BEFORE PROJUCER
+          # ======================================
+
+          if (-not $jucerFile -or -not (Test-Path -LiteralPath $jucerFile -PathType Leaf)) {
+              throw "JUCE project file was not created: $jucerFile"
+          }
+
+          Write-Host "Using JUCE project: $jucerFile"
+
+          # Configure JUCE modules
           & $projucerExe --set-global-search-path windows defaultJuceModulePath "$juceModules"
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to configure JUCE module path."
+          }
+
+          # Generate Visual Studio project
           & $projucerExe --resave "$jucerFile"
 
+          if ($LASTEXITCODE -ne 0) {
+              throw "Projucer failed to generate Visual Studio project."
+          }
+
+          Write-Host "JUCE project generated successfully."
+
+      # ==========================================
+      # 4. COMPILE VST3 PLUGIN
+      # ==========================================
       - name: Compile VST3 with MSBuild
         shell: pwsh
         run: |
-          $slnFile = (Get-ChildItem -Path "AutoVocoder" -Filter "*.sln" -Recurse | Select-Object -First 1).FullName
+          $ErrorActionPreference = "Stop"
+
+          Write-Host "Locating Visual Studio solution..."
+
+          $slnItem = Get-ChildItem -Path "AutoVocoder" -Filter "*.sln" -File -Recurse | Select-Object -First 1
+
+          if ($null -eq $slnItem) {
+              throw "Visual Studio solution file was not generated."
+          }
+
+          $slnFile = $slnItem.FullName
+
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+
+          if (-not (Test-Path $vswhere)) {
+              throw "Visual Studio vswhere.exe was not found."
+          }
+
+          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+
+          if (-not $msbuild -or -not (Test-Path $msbuild)) {
+              throw "MSBuild was not found."
+          }
+
+          Write-Host "Building VST3 plugin..."
+
           & $msbuild $slnFile /p:Configuration=Release /p:Platform=x64 /m
 
+          if ($LASTEXITCODE -ne 0) {
+              throw "VST3 compilation failed."
+          }
+
+          Write-Host "VST3 compilation completed successfully."
+
+      # ==========================================
+      # 5. PACKAGE VST3 ARTIFACT
+      # ==========================================
       - name: Package VST3 Artifact
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path "AutoVocoder-win64" -Force
-          $vst3 = (Get-ChildItem -Path "AutoVocoder" -Filter "*.vst3" -Recurse | Where-Object { $_.FullName -like "*Release*" } | Select-Object -First 1).FullName
-          $exe = (Get-ChildItem -Path "AutoVocoder" -Filter "*.exe" -Recurse | Where-Object { $_.FullName -like "*Release*" } | Select-Object -First 1).FullName
-          Copy-Item -Path $vst3 -Destination "AutoVocoder-win64\" -Recurse
-          if ($exe) { Copy-Item -Path $exe -Destination "AutoVocoder-win64\" }
+          $ErrorActionPreference = "Stop"
 
-      - uses: actions/upload-artifact@v4
+          New-Item -ItemType Directory -Path "AutoVocoder-win64" -Force | Out-Null
+
+          Write-Host "Searching for compiled VST3..."
+
+          $vst3Item = Get-ChildItem -Path "AutoVocoder" -Filter "*.vst3" -Directory -Recurse | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
+
+          if ($null -eq $vst3Item) {
+              throw "Compiled VST3 plugin was not found."
+          }
+
+          Copy-Item -LiteralPath $vst3Item.FullName -Destination "AutoVocoder-win64" -Recurse -Force
+
+          Write-Host "VST3 package created."
+
+          # Copy standalone application if available
+          $exeItem = Get-ChildItem -Path "AutoVocoder" -Filter "*.exe" -File -Recurse | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
+
+          if ($null -ne $exeItem) {
+              Copy-Item -LiteralPath $exeItem.FullName -Destination "AutoVocoder-win64" -Force
+              Write-Host "Standalone application included."
+          }
+
+          Write-Host "Packaging completed."
+
+      # ==========================================
+      # 6. UPLOAD BUILD ARTIFACT
+      # ==========================================
+      - name: Upload VST3 Artifact
+        uses: actions/upload-artifact@v4
         with:
           name: AutoVocoder-win64
           path: AutoVocoder-win64
+          if-no-files-found: error
