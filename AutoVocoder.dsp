@@ -12,8 +12,8 @@ fxUI(x)      = vgroup("VP10 Auto Vocoder", hgroup("[1]Output", vgroup("[0]Ensemb
 outUI(x)     = vgroup("VP10 Auto Vocoder", hgroup("[1]Output", vgroup("[1]Output FX", x)));
 meterUI(x)   = vgroup("VP10 Auto Vocoder", hgroup("[1]Output", vgroup("[2]Tracker", x)));
 
-waveSel   = carrierUI(nentry("[0]Waveform Select[style:radio{'Sawtooth':0;'Pulse':1}]", 0, 0, 1, 1)) : si.smoo;
-chordMode = carrierUI(nentry("[1]Chord Mode[style:radio{'Off':0;'Octaves':1;'Fifth':2;'5th+Oct':3;'Major':4;'Minor':5}]", 0, 0, 5, 1)) : int;
+waveSel   = carrierUI(hslider("[0]Waveform Select[style:menu{'Sawtooth':0;'Pulse':1}]", 0, 0, 1, 1)) : si.smoo;
+chordMode = carrierUI(hslider("[1]Chord Mode[style:menu{'Off':0;'Octaves':1;'Fifth':2;'5th+Oct':3;'Major':4;'Minor':5}]", 0, 0, 5, 1)) : int;
 noiseAmt  = carrierUI(hslider("[2]Consonant Noise[style:knob]", 0.4, 0, 1, 0.01)) : si.smoo;
 
 resQ   = filterUI(hslider("[0]Filter Resonance (Q)[style:knob]", 6, 1, 20, 0.01)) : si.smoo;
@@ -25,7 +25,7 @@ chorusMix = fxUI(hslider("[0]Chorus Mix[style:knob]", 0.7, 0, 1, 0.01)) : si.smo
 dryWet    = fxUI(hslider("[1]Dry/Wet[style:knob]", 0.9, 0, 1, 0.01)) : si.smoo;
 outLevel  = fxUI(hslider("[2]Output Level[unit:dB][style:knob]", 0, -24, 12, 0.1)) : ba.db2linear : si.smoo;
 
-distPos = outUI(nentry("[0]Distortion Position[style:radio{'Off':0;'Output':1;'Carrier':2}]", 0, 0, 2, 1)) : int;
+distPos = outUI(hslider("[0]Distortion Position[style:menu{'Off':0;'Output':1;'Carrier':2}]", 0, 0, 2, 1)) : int;
 drive   = outUI(hslider("[1]Drive[style:knob]", 0.3, 0, 1, 0.01)) : si.smoo;
 tone    = outUI(hslider("[2]Tone[style:knob]", 0.7, 0, 1, 0.01)) : si.smoo;
 width   = outUI(hslider("[3]Stereo Width[unit:%][style:knob]", 100, 0, 200, 1)) : *(0.01) : si.smoo;
@@ -33,8 +33,8 @@ width   = outUI(hslider("[3]Stereo Width[unit:%][style:knob]", 100, 0, 200, 1)) 
 pitchMeter = meterUI(hbargraph("[0]Detected Pitch[unit:Hz]", 50, 1000));
 tunedMeter = meterUI(hbargraph("[1]Tuned Pitch[unit:Hz]", 50, 1000));
 
-rootNote  = tuneUI(nentry("[0]Root Note[style:radio{'C':0;'C#':1;'D':2;'D#':3;'E':4;'F':5;'F#':6;'G':7;'G#':8;'A':9;'A#':10;'B':11}]", 0, 0, 11, 1)) : int;
-scaleType = tuneUI(nentry("[1]Scale Type[style:radio{'Chromatic':0;'Major':1;'Minor':2;'Dorian':3;'Penta':4}]", 0, 0, 4, 1)) : int;
+rootNote  = tuneUI(hslider("[0]Root Note[style:menu{'C':0;'C#':1;'D':2;'D#':3;'E':4;'F':5;'F#':6;'G':7;'G#':8;'A':9;'A#':10;'B':11}]", 0, 0, 11, 1)) : int;
+scaleType = tuneUI(hslider("[1]Scale Type[style:menu{'Chromatic':0;'Major':1;'Minor':2;'Dorian':3;'Penta':4}]", 0, 0, 4, 1)) : int;
 glideMs   = tuneUI(hslider("[2]Retune Speed (Glide)[unit:ms][style:knob]", 20, 0, 500, 1)) : si.smoo;
 tuneAmt   = tuneUI(hslider("[3]Tune Amount[style:knob]", 1, 0, 1, 0.01)) : si.smoo;
 
