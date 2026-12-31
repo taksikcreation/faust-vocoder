@@ -16,21 +16,29 @@ jobs:
         shell: pwsh
         run: |
           gh release download --repo grame-cncm/faust --pattern "Faust-*-win64.exe" -O faust-installer.exe
-          Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S /D=C:\Faust" -Wait
+          Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S" -Wait
 
           gh release download --repo juce-framework/JUCE --pattern "juce-*-windows.zip" -O juce.zip
           Expand-Archive -Path juce.zip -DestinationPath C:\ -Force
 
+          $faustBin = (Get-ChildItem -Path "C:\Program Files", "C:\" -Filter "faust.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
+          $projucerDir = (Get-ChildItem -Path "C:\JUCE" -Filter "Projucer.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
+
+          Write-Host "Found Faust at: $faustBin"
+          Write-Host "Found Projucer at: $projucerDir"
+          "$faustBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$projucerDir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Generate JUCE Project
         shell: bash
         run: |
-          export PATH="/c/Faust/bin:$PATH"
           faust2juce -jucemodulesdir /c/JUCE/modules AutoVocoder.dsp
 
       - name: Apply Dark Theme to JUCE UI
         shell: pwsh
         run: |
-          $cppFile = "AutoVocoder/FaustPluginProcessor.cpp"
+          $cppFile = (Get-ChildItem -Path "AutoVocoder" -Filter "FaustPluginProcessor.cpp" -Recurse | Select-Object -First 1).FullName
+          Write-Host "Patching UI in: $cppFile"
           $code = Get-Content $cppFile -Raw
 
           $darkThemeCode = @"
@@ -67,17 +75,21 @@ jobs:
           Set-Content -Path $cppFile -Value $code
 
       - name: Compile VST3 with MSBuild
-        shell: cmd
+        shell: pwsh
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64
-          msbuild "AutoVocoder\Builds\VisualStudio2022\AutoVocoder.sln" /p:Configuration=Release /p:Platform=x64 /m
+          $slnFile = (Get-ChildItem -Path "AutoVocoder" -Filter "*.sln" -Recurse | Select-Object -First 1).FullName
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          & $msbuild $slnFile /p:Configuration=Release /p:Platform=x64 /m
 
       - name: Package VST3 Artifact
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path "AutoVocoder-win64" -Force
-          Copy-Item -Path "AutoVocoder\Builds\VisualStudio2022\x64\Release\VST3\AutoVocoder.vst3" -Destination "AutoVocoder-win64\" -Recurse
-          Copy-Item -Path "AutoVocoder\Builds\VisualStudio2022\x64\Release\Standalone Plugin\AutoVocoder.exe" -Destination "AutoVocoder-win64\" -ErrorAction SilentlyContinue
+          $vst3 = (Get-ChildItem -Path "AutoVocoder" -Filter "*.vst3" -Recurse | Where-Object { $_.FullName -like "*Release*" } | Select-Object -First 1).FullName
+          $exe = (Get-ChildItem -Path "AutoVocoder" -Filter "*.exe" -Recurse | Where-Object { $_.FullName -like "*Release*" } | Select-Object -First 1).FullName
+          Copy-Item -Path $vst3 -Destination "AutoVocoder-win64\" -Recurse
+          if ($exe) { Copy-Item -Path $exe -Destination "AutoVocoder-win64\" }
 
       - uses: actions/upload-artifact@v4
         with:
