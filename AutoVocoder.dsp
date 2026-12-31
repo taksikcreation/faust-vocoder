@@ -5,9 +5,6 @@ declare options     "[midi:off]";
 
 import("stdfaust.lib");
 
-//------------------------------------------------------------------------------
-// USER INTERFACE
-//------------------------------------------------------------------------------
 carrierUI(x) = vgroup("VP10 Auto Vocoder", hgroup("[0]Voice",  vgroup("[0]Carrier", x)));
 tuneUI(x)    = vgroup("VP10 Auto Vocoder", hgroup("[0]Voice",  vgroup("[1]Pitch Quantizer", x)));
 filterUI(x)  = vgroup("VP10 Auto Vocoder", hgroup("[0]Voice",  vgroup("[2]Input & Filter Bank", x)));
@@ -41,16 +38,10 @@ scaleType = tuneUI(nentry("[1]Scale Type[style:radio{'Chromatic':0;'Major':1;'Mi
 glideMs   = tuneUI(hslider("[2]Retune Speed (Glide)[unit:ms][style:knob]", 20, 0, 500, 1)) : si.smoo;
 tuneAmt   = tuneUI(hslider("[3]Tune Amount[style:knob]", 1, 0, 1, 0.01)) : si.smoo;
 
-//------------------------------------------------------------------------------
-// SMALL HELPER BLOCKS
-//------------------------------------------------------------------------------
 fracBlk = _ <: (_, floor) : -;
 sq      = _ <: *;
 holdBlk = ((ro.cross(2), _) : (int, _, _) : select2) ~ _;
 
-//------------------------------------------------------------------------------
-// 10-BAND FILTER BANK
-//------------------------------------------------------------------------------
 bandFreqs   = (150, 240, 360, 530, 780, 1150, 1700, 2500, 3700, 5400);
 bandFc(i)   = ba.take(i + 1, bandFreqs);
 bandGain(i) = 1 + 0.3 * i;
@@ -59,9 +50,6 @@ envBlk     = abs : si.lag_ud(envAtt, envRel);
 modBand(i) = fi.resonbp(bandFc(i), resQ, 1) : envBlk;
 carBand(i) = fi.resonbp(bandFc(i), resQ, 1);
 
-//------------------------------------------------------------------------------
-// ZERO-CROSSING PITCH TRACKER
-//------------------------------------------------------------------------------
 sigCond    = fi.highpass(2, 60) : fi.lowpass(4, 1000);
 thresh     = abs : si.lag_ud(0.001, 0.08) : *(0.35) : max(0.003);
 hiLo       = si.bus(2) <: ((_ > _), (_ < (0 - _)));
@@ -89,9 +77,6 @@ pitchTrack = sigCond <: (_, thresh)
            : max(70)
            : si.smooth(ba.tau2pole(0.015));
 
-//------------------------------------------------------------------------------
-// CONSONANT DETECTOR
-//------------------------------------------------------------------------------
 hfEnv = fi.highpass(2, 4500) : abs : si.lag_ud(0.002, 0.03);
 lfEnv = fi.lowpass(2, 1200)  : abs : si.lag_ud(0.004, 0.05);
 
@@ -105,9 +90,6 @@ consGate = _ <: (hfEnv, lfEnv)
          : min(1)
          : si.smooth(ba.tau2pole(0.005));
 
-//------------------------------------------------------------------------------
-// KEY / SCALE PITCH QUANTIZER + GLIDE
-//------------------------------------------------------------------------------
 hz2midi = (_ / 440) : log : (_ / log(2)) : *(12) : (_ + 69);
 midi2hz = (_ - 69) : (_ / 12) : (2.0 ^ _) : *(440);
 
@@ -150,9 +132,6 @@ tuner = hz2midi
       : glideBlk
       : midi2hz;
 
-//------------------------------------------------------------------------------
-// CARRIER
-//------------------------------------------------------------------------------
 blep = si.bus(2) <: (blepEnd, blepStart) : -
 with {
     blepEnd   = ((_ - 1), _) : / : max(-1) : (_ + 1) : sq;
@@ -195,9 +174,6 @@ noiseBlk = (noiseSrc, (_ * (noiseAmt * 1.5))) : *;
 
 carrier = _ <: ((pitchTrack : pitchMeter : tuner : tunedMeter), consGate) : (voicesBlk, noiseBlk) :> _;
 
-//------------------------------------------------------------------------------
-// VOCODER CORE
-//------------------------------------------------------------------------------
 makeup       = 12 * sqrt(resQ / 6);
 modBands     = _ <: par(i, 10, modBand(i));
 carrierBands = (carrier : distCarrier) <: par(i, 10, carBand(i));
@@ -208,9 +184,6 @@ vocoderCore = _ <: (modBands, carrierBands)
             :> _
             : *(makeup);
 
-//------------------------------------------------------------------------------
-// BBD-STYLE STEREO ENSEMBLE
-//------------------------------------------------------------------------------
 ph0(f)       = (f / ma.SR) : ((+ : fracBlk) ~ _);
 lfoSin(f, p) = sin(2 * ma.PI * (ph0(f) + p));
 tapDelay(k)  = ma.SR * (0.0065 + 0.0030 * lfoSin(0.55, k / 3) + 0.0005 * lfoSin(6.2, k / 3));
@@ -225,3 +198,26 @@ ensemble = bbdIn
 
 chorusStage = _ <: (_, ensemble)
             : (*(1 - chorusMix), *(chorusMix), *(chorusMix))
+            <: (ba.selector(0, 3), ba.selector(1, 3), ba.selector(0, 3), ba.selector(2, 3))
+            : (+, +);
+
+drvGain     = ba.db2linear(drive * 30);
+toneHz      = 1000 * (12.0 ^ tone);
+distBlk     = *(drvGain) : ma.tanh : *(1 / sqrt(drvGain)) : fi.lowpass(1, toneHz);
+distMix(w)  = _ <: (_, distBlk) : (*(1 - w), *(w)) :> _;
+distOutput  = distMix((distPos == 1) : si.smoo);
+distCarrier = distMix((distPos == 2) : si.smoo);
+
+widener = si.bus(2)
+        <: ((+ : *(0.5)), ((- : *(0.5)) : *(width)))
+        <: (+, -);
+
+engine = vocoderCore : distOutput : chorusStage : widener;
+
+wetOut = *(outLevel) : ma.tanh : *(dryWet);
+
+mixer = (*(1 - dryWet), *(1 - dryWet), wetOut, wetOut)
+      <: (ba.selector(0, 4), ba.selector(2, 4), ba.selector(1, 4), ba.selector(3, 4))
+      : (+, +);
+
+process = (_, _) <: (si.bus(2), ((+ : *(0.5)) : *(inGain) : engine)) : mixer;
