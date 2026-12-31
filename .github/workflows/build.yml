@@ -13,12 +13,14 @@ jobs:
       - name: Install Faust & JUCE
         shell: pwsh
         run: |
-          $faustUrl = "https://github.com"
-          Invoke-WebRequest -Uri $faustUrl -OutFile faust-installer.exe
+          $faustRelease = Invoke-RestMethod -Uri "https://github.com"
+          $faustAsset = $faustRelease.assets | Where-Object { $_.name -like "Faust-*-win64.exe" } | Select-Object -First 1
+          Invoke-WebRequest -Uri $faustAsset.browser_download_url -OutFile faust-installer.exe
           Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S /D=C:\Faust" -Wait
 
-          $juceUrl = "https://github.com"
-          Invoke-WebRequest -Uri $juceUrl -OutFile juce.zip
+          $juceRelease = Invoke-RestMethod -Uri "https://github.com"
+          $juceAsset = $juceRelease.assets | Where-Object { $_.name -like "juce-*-windows.zip" } | Select-Object -First 1
+          Invoke-WebRequest -Uri $juceAsset.browser_download_url -OutFile juce.zip
           Expand-Archive -Path juce.zip -DestinationPath C:\ -Force
 
       - name: Generate JUCE Project
@@ -60,7 +62,6 @@ jobs:
           static DarkFaustLookAndFeel globalDarkLookAndFeel;
           "@
 
-          # Inject LookAndFeel struct and set it as default in the editor constructor
           $code = $code -replace '(#include\s+"FaustPluginProcessor\.h")', "`$1`r`n$darkThemeCode"
           $code = $code -replace '(FaustPlugInAudioProcessorEditor::FaustPlugInAudioProcessorEditor\s*\([^)]*\)\s*[^{]*\{)', "`$1`r`n    juce::LookAndFeel::setDefaultLookAndFeel(&globalDarkLookAndFeel);"
           $code = $code -replace '(fUI\.run\(\);)', "setLookAndFeel(&globalDarkLookAndFeel);`r`n    `$1"
