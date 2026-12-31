@@ -1,4 +1,4 @@
-name: Build VST3 Plugin
+name: Build VST3 Plugin (Dark Theme)
 
 on:
   workflow_dispatch:
@@ -9,13 +9,78 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
-      - uses: grame-cncm/faust-actions@v1
-        id: faust
-        with:
-          target: juce
-          dsp: AutoVocoder.dsp
+
+      - name: Install Faust & JUCE
+        shell: pwsh
+        run: |
+          $faustUrl = "https://github.com"
+          Invoke-WebRequest -Uri $faustUrl -OutFile faust-installer.exe
+          Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S /D=C:\Faust" -Wait
+
+          $juceUrl = "https://github.com"
+          Invoke-WebRequest -Uri $juceUrl -OutFile juce.zip
+          Expand-Archive -Path juce.zip -DestinationPath C:\ -Force
+
+      - name: Generate JUCE Project
+        shell: bash
+        run: |
+          export PATH="/c/Faust/bin:$PATH"
+          faust2juce -jucemodulesdir /c/JUCE/modules AutoVocoder.dsp
+
+      - name: Apply Dark Theme to JUCE UI
+        shell: pwsh
+        run: |
+          $cppFile = "AutoVocoder/FaustPluginProcessor.cpp"
+          $code = Get-Content $cppFile -Raw
+
+          $darkThemeCode = @"
+          struct DarkFaustLookAndFeel : public juce::LookAndFeel_V4
+          {
+              DarkFaustLookAndFeel()
+              {
+                  setColour(juce::ResizableWindow::backgroundColourId, juce::Colour(0xff1e1e24));
+                  setColour(juce::Label::textColourId, juce::Colour(0xffe6e6eb));
+                  setColour(juce::GroupComponent::outlineColourId, juce::Colour(0xff3a3a46));
+                  setColour(juce::GroupComponent::textColourId, juce::Colour(0xffa0a0b0));
+                  setColour(juce::Slider::backgroundColourId, juce::Colour(0xff2c2c35));
+                  setColour(juce::Slider::trackColourId, juce::Colour(0xff3b82f6));
+                  setColour(juce::Slider::thumbColourId, juce::Colour(0xff60a5fa));
+                  setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffe6e6eb));
+                  setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff16161b));
+                  setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0xff3a3a46));
+                  setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff2c2c35));
+                  setColour(juce::ComboBox::textColourId, juce::Colour(0xffe6e6eb));
+                  setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff3a3a46));
+                  setColour(juce::ComboBox::arrowColourId, juce::Colour(0xffa0a0b0));
+                  setColour(juce::PopupMenu::backgroundColourId, juce::Colour(0xff25252d));
+                  setColour(juce::PopupMenu::textColourId, juce::Colour(0xffe6e6eb));
+                  setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour(0xff3b82f6));
+              }
+          };
+          static DarkFaustLookAndFeel globalDarkLookAndFeel;
+          "@
+
+          # Inject LookAndFeel struct and set it as default in the editor constructor
+          $code = $code -replace '(#include\s+"FaustPluginProcessor\.h")', "`$1`r`n$darkThemeCode"
+          $code = $code -replace '(FaustPlugInAudioProcessorEditor::FaustPlugInAudioProcessorEditor\s*\([^)]*\)\s*[^{]*\{)', "`$1`r`n    juce::LookAndFeel::setDefaultLookAndFeel(&globalDarkLookAndFeel);"
+          $code = $code -replace '(fUI\.run\(\);)', "setLookAndFeel(&globalDarkLookAndFeel);`r`n    `$1"
+
+          Set-Content -Path $cppFile -Value $code
+
+      - name: Compile VST3 with MSBuild
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64
+          msbuild "AutoVocoder\Builds\VisualStudio2022\AutoVocoder.sln" /p:Configuration=Release /p:Platform=x64 /m
+
+      - name: Package VST3 Artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "AutoVocoder-win64" -Force
+          Copy-Item -Path "AutoVocoder\Builds\VisualStudio2022\x64\Release\VST3\AutoVocoder.vst3" -Destination "AutoVocoder-win64\" -Recurse
+          Copy-Item -Path "AutoVocoder\Builds\VisualStudio2022\x64\Release\Standalone Plugin\AutoVocoder.exe" -Destination "AutoVocoder-win64\" -ErrorAction SilentlyContinue
+
       - uses: actions/upload-artifact@v4
         with:
           name: AutoVocoder-win64
-          path: ${{ steps.faust.outputs.zip }}
-          archive: false
+          path: AutoVocoder-win64
