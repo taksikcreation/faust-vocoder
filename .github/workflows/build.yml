@@ -16,29 +16,33 @@ jobs:
         shell: pwsh
         run: |
           gh release download --repo grame-cncm/faust --pattern "Faust-*-win64.exe" -O faust-installer.exe
-          Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S" -Wait
+          Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S /D=C:\Faust" -Wait
 
           gh release download --repo juce-framework/JUCE --pattern "juce-*-windows.zip" -O juce.zip
           Expand-Archive -Path juce.zip -DestinationPath C:\ -Force
 
-          $faustBin = (Get-ChildItem -Path "C:\Program Files", "C:\" -Filter "faust.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
-          $projucerDir = (Get-ChildItem -Path "C:\JUCE" -Filter "Projucer.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
-
-          Write-Host "Found Faust at: $faustBin"
-          Write-Host "Found Projucer at: $projucerDir"
-          "$faustBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "$projucerDir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Generate JUCE Project
-        shell: bash
-        run: |
-          faust2juce -jucemodulesdir /c/JUCE/modules AutoVocoder.dsp
-
-      - name: Apply Dark Theme to JUCE UI
+      - name: Generate & Patch JUCE Project
         shell: pwsh
         run: |
-          $cppFile = (Get-ChildItem -Path "AutoVocoder" -Filter "FaustPluginProcessor.cpp" -Recurse | Select-Object -First 1).FullName
-          Write-Host "Patching UI in: $cppFile"
+          $faustExe = (Get-ChildItem -Path "C:\" -Filter "faust.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          $faustDir = Split-Path (Split-Path $faustExe -Parent) -Parent
+          $projucerExe = (Get-ChildItem -Path "C:\JUCE" -Filter "Projucer.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          $juceModules = (Get-ChildItem -Path "C:\JUCE" -Filter "modules" -Directory -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+
+          Write-Host "Faust: $faustExe"
+          Write-Host "Projucer: $projucerExe"
+          Write-Host "Modules: $juceModules"
+
+          # Create JUCE project structure from Faust's built-in JUCE template
+          $templateDir = Join-Path $faustDir "share\faust\juce"
+          New-Item -ItemType Directory -Path "AutoVocoder\Source" -Force | Out-Null
+          Copy-Item -Path "$templateDir\*" -Destination "AutoVocoder" -Recurse -Force
+
+          # Compile DSP to C++ directly using faust.exe
+          & $faustExe -a "$templateDir\juce-plugin.cpp" -i -cn mydsp AutoVocoder.dsp -o "AutoVocoder\FaustPluginProcessor.cpp"
+
+          # Inject Dark Theme into FaustPluginProcessor.cpp
+          $cppFile = "AutoVocoder\FaustPluginProcessor.cpp"
           $code = Get-Content $cppFile -Raw
 
           $darkThemeCode = @"
@@ -71,8 +75,17 @@ jobs:
           $code = $code -replace '(#include\s+"FaustPluginProcessor\.h")', "`$1`r`n$darkThemeCode"
           $code = $code -replace '(FaustPlugInAudioProcessorEditor::FaustPlugInAudioProcessorEditor\s*\([^)]*\)\s*[^{]*\{)', "`$1`r`n    juce::LookAndFeel::setDefaultLookAndFeel(&globalDarkLookAndFeel);"
           $code = $code -replace '(fUI\.run\(\);)', "setLookAndFeel(&globalDarkLookAndFeel);`r`n    `$1"
-
           Set-Content -Path $cppFile -Value $code
+
+          # Configure .jucer file and generate Visual Studio 2022 solution via Projucer.exe
+          $jucerFile = (Get-ChildItem -Path "AutoVocoder" -Filter "*.jucer" | Select-Object -First 1).FullName
+          $jucerXml = Get-Content $jucerFile -Raw
+          $jucerXml = $jucerXml -replace 'name="[^"]*"', 'name="AutoVocoder"'
+          $jucerXml = $jucerXml -replace 'path="[^"]*modules"', "path=`"$juceModules`""
+          Set-Content -Path $jucerFile -Value $jucerXml
+
+          & $projucerExe --set-global-search-path windows defaultJuceModulePath "$juceModules"
+          & $projucerExe --resave "$jucerFile"
 
       - name: Compile VST3 with MSBuild
         shell: pwsh
