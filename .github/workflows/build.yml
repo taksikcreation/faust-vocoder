@@ -13,12 +13,14 @@ jobs:
       - name: Install Faust & JUCE
         shell: pwsh
         run: |
-          $faustRelease = Invoke-RestMethod -Uri "https://github.com"
+          $headers = @{ "User-Agent" = "GitHub-Actions-Build" }
+
+          $faustRelease = Invoke-RestMethod -Uri "https://github.com" -Headers $headers
           $faustAsset = $faustRelease.assets | Where-Object { $_.name -like "Faust-*-win64.exe" } | Select-Object -First 1
           Invoke-WebRequest -Uri $faustAsset.browser_download_url -OutFile faust-installer.exe
           Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S /D=C:\Faust" -Wait
 
-          $juceRelease = Invoke-RestMethod -Uri "https://github.com"
+          $juceRelease = Invoke-RestMethod -Uri "https://github.com" -Headers $headers
           $juceAsset = $juceRelease.assets | Where-Object { $_.name -like "juce-*-windows.zip" } | Select-Object -First 1
           Invoke-WebRequest -Uri $juceAsset.browser_download_url -OutFile juce.zip
           Expand-Archive -Path juce.zip -DestinationPath C:\ -Force
