@@ -24,24 +24,16 @@ jobs:
       - name: Generate & Patch JUCE Project
         shell: pwsh
         run: |
-          $faustExe = (Get-ChildItem -Path "C:\" -Filter "faust.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-          $faustDir = Split-Path (Split-Path $faustExe -Parent) -Parent
-          $projucerExe = (Get-ChildItem -Path "C:\JUCE" -Filter "Projucer.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-          $juceModules = (Get-ChildItem -Path "C:\JUCE" -Filter "modules" -Directory -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          $faustExe = "C:\Faust\bin\faust.exe"
+          $templateDir = "C:\Faust\share\faust\juce"
+          $projucerExe = "C:\JUCE\Projucer.exe"
+          $juceModules = "C:\JUCE\modules"
 
-          Write-Host "Faust: $faustExe"
-          Write-Host "Projucer: $projucerExe"
-          Write-Host "Modules: $juceModules"
-
-          # Create JUCE project structure from Faust's built-in JUCE template
-          $templateDir = Join-Path $faustDir "share\faust\juce"
-          New-Item -ItemType Directory -Path "AutoVocoder\Source" -Force | Out-Null
+          New-Item -ItemType Directory -Path "AutoVocoder" -Force | Out-Null
           Copy-Item -Path "$templateDir\*" -Destination "AutoVocoder" -Recurse -Force
 
-          # Compile DSP to C++ directly using faust.exe
           & $faustExe -a "$templateDir\juce-plugin.cpp" -i -cn mydsp AutoVocoder.dsp -o "AutoVocoder\FaustPluginProcessor.cpp"
 
-          # Inject Dark Theme into FaustPluginProcessor.cpp
           $cppFile = "AutoVocoder\FaustPluginProcessor.cpp"
           $code = Get-Content $cppFile -Raw
 
@@ -77,12 +69,67 @@ jobs:
           $code = $code -replace '(fUI\.run\(\);)', "setLookAndFeel(&globalDarkLookAndFeel);`r`n    `$1"
           Set-Content -Path $cppFile -Value $code
 
-          # Configure .jucer file and generate Visual Studio 2022 solution via Projucer.exe
-          $jucerFile = (Get-ChildItem -Path "AutoVocoder" -Filter "*.jucer" | Select-Object -First 1).FullName
-          $jucerXml = Get-Content $jucerFile -Raw
-          $jucerXml = $jucerXml -replace 'name="[^"]*"', 'name="AutoVocoder"'
-          $jucerXml = $jucerXml -replace 'path="[^"]*modules"', "path=`"$juceModules`""
-          Set-Content -Path $jucerFile -Value $jucerXml
+          $jucerFile = (Get-ChildItem -Path "AutoVocoder" -Filter "*jucer*" -Recurse | Select-Object -First 1).FullName
+          if (-not $jucerFile) {
+              $jucerFile = (Resolve-Path "AutoVocoder").Path + "\AutoVocoder.jucer"
+              $defaultJucer = @"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <JUCERPROJECT id="FaustVst" name="AutoVocoder" projectType="audioplug" useAppConfig="0" addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" pluginFormats="buildVST3,buildStandalone" pluginManufacturer="Taksik" pluginName="VP10 Auto Vocoder" pluginCode="Vp10" pluginManufacturerCode="TksK" pluginChannelConfigs="{2,2}">
+            <MAINGROUP id="MainGrp" name="AutoVocoder">
+              <GROUP id="SrcGrp" name="Source">
+                <FILE id="FProcCpp" name="FaustPluginProcessor.cpp" compile="1" resource="0" file="FaustPluginProcessor.cpp"/>
+                <FILE id="FProcH" name="FaustPluginProcessor.h" compile="0" resource="0" file="FaustPluginProcessor.h"/>
+              </GROUP>
+            </MAINGROUP>
+            <MODULES>
+              <MODULE id="juce_audio_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_audio_devices" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_audio_formats" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_audio_plugin_client" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_audio_processors" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_audio_utils" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_core" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_data_structures" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_events" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_graphics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+              <MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+            </MODULES>
+            <EXPORTFORMATS>
+              <VS2022 targetFolder="Builds/VisualStudio2022">
+                <CONFIGURATIONS>
+                  <CONFIGURATION isDebug="0" name="Release" targetName="AutoVocoder"/>
+                </CONFIGURATIONS>
+                <MODULEPATHS>
+                  <MODULEPATH id="juce_audio_basics" path="$juceModules"/>
+                  <MODULEPATH id="juce_audio_devices" path="$juceModules"/>
+                  <MODULEPATH id="juce_audio_formats" path="$juceModules"/>
+                  <MODULEPATH id="juce_audio_plugin_client" path="$juceModules"/>
+                  <MODULEPATH id="juce_audio_processors" path="$juceModules"/>
+                  <MODULEPATH id="juce_audio_utils" path="$juceModules"/>
+                  <MODULEPATH id="juce_core" path="$juceModules"/>
+                  <MODULEPATH id="juce_data_structures" path="$juceModules"/>
+                  <MODULEPATH id="juce_events" path="$juceModules"/>
+                  <MODULEPATH id="juce_graphics" path="$juceModules"/>
+                  <MODULEPATH id="juce_gui_basics" path="$juceModules"/>
+                  <MODULEPATH id="juce_gui_extra" path="$juceModules"/>
+                </MODULEPATHS>
+              </VS2022>
+            </EXPORTFORMATS>
+          </JUCERPROJECT>
+          "@
+              Set-Content -Path $jucerFile -Value $defaultJucer
+          } else {
+              $jucerXml = Get-Content $jucerFile -Raw
+              $jucerXml = $jucerXml -replace 'name="[^"]*"', 'name="AutoVocoder"'
+              $jucerXml = $jucerXml -replace 'path="[^"]*modules"', "path=`"$juceModules`""
+              Set-Content -Path $jucerFile -Value $jucerXml
+              if (-not $jucerFile.EndsWith(".jucer")) {
+                  $newJucer = (Resolve-Path "AutoVocoder").Path + "\AutoVocoder.jucer"
+                  Move-Item -Path $jucerFile -Destination $newJucer -Force
+                  $jucerFile = $newJucer
+              }
+          }
 
           & $projucerExe --set-global-search-path windows defaultJuceModulePath "$juceModules"
           & $projucerExe --resave "$jucerFile"
