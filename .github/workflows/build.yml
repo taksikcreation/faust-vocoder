@@ -7,22 +7,18 @@ on:
 jobs:
   build-windows:
     runs-on: windows-2025
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Faust & JUCE
         shell: pwsh
         run: |
-          $headers = @{ "User-Agent" = "GitHub-Actions-Build" }
-
-          $faustRelease = Invoke-RestMethod -Uri "https://github.com" -Headers $headers
-          $faustAsset = $faustRelease.assets | Where-Object { $_.name -like "Faust-*-win64.exe" } | Select-Object -First 1
-          Invoke-WebRequest -Uri $faustAsset.browser_download_url -OutFile faust-installer.exe
+          gh release download --repo grame-cncm/faust --pattern "Faust-*-win64.exe" -O faust-installer.exe
           Start-Process -FilePath .\faust-installer.exe -ArgumentList "/S /D=C:\Faust" -Wait
 
-          $juceRelease = Invoke-RestMethod -Uri "https://github.com" -Headers $headers
-          $juceAsset = $juceRelease.assets | Where-Object { $_.name -like "juce-*-windows.zip" } | Select-Object -First 1
-          Invoke-WebRequest -Uri $juceAsset.browser_download_url -OutFile juce.zip
+          gh release download --repo juce-framework/JUCE --pattern "juce-*-windows.zip" -O juce.zip
           Expand-Archive -Path juce.zip -DestinationPath C:\ -Force
 
       - name: Generate JUCE Project
